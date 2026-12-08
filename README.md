@@ -1,168 +1,142 @@
-# GPU-Accelerated Tumor Detection & Digital Image Processing
+# CUDA-Accelerated T1w Brain Tumor Segmentation
 
-A high-performance, hybrid **CUDA C/C++** and **Python** digital image processing framework engineered for automated **tumor segmentation and detection**. By offloading compute-intensive pixel-level transformations, spatial filtering, and region-analysis algorithms onto NVIDIA GPUs, this pipeline achieves substantial throughput improvements over sequential CPU baselines while maintaining strict numerical parity with reference Python implementations.
+![CUDA](https://img.shields.io/badge/CUDA-C%2B%2B-76B900?logo=nvidia&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)
+![Domain](https://img.shields.io/badge/Domain-Medical%20Imaging%20(T1w%20MRI)-0A66C2)
+![Pipeline](https://img.shields.io/badge/Pipeline-v5-success)
 
----
+An automated, GPU-accelerated medical image processing pipeline for segmenting brain tumors from 3D T1-weighted (T1w) MRI volumes. This system pairs deterministic anatomical preprocessing in Python with high-throughput CUDA C++ kernels (`v5`) to perform intensity-based and morphological tumor isolation, volumetric estimation, and cohort-level visual verification.
 
-## 📋 Table of Contents
+## Table of Contents
 
-- [Overview & Architecture](#-overview--architecture)
-- [Repository Structure](#-repository-structure)
-- [Core Components & Technical Details](#-core-components--technical-details)
-- [CUDA Optimization Evolution](#-cuda-optimization-evolution)
-- [Prerequisites & Environment Setup](#-prerequisites--environment-setup)
-- [Build & Execution Workflow](#-build--execution-workflow)
-- [Verification & Benchmarking](#-verification--benchmarking)
-- [Documentation & Development Logs](#-documentation--development-logs)
+* [Key Capabilities](#key-capabilities)
+* [Cohort Evaluation Results (`v5`)](#cohort-evaluation-results-v5)
+* [System Architecture](#system-architecture)
+* [Repository Layout](#repository-layout)
+* [Installation & Execution](#installation--execution)
+* [Evaluation Metrics & Limitations](#evaluation-metrics--limitations)
 
----
+## Key Capabilities
 
-## 🏗️ Overview & Architecture
+* **Canonical Spatial Alignment:** Standardizes volumetric orientation and coordinate framing across heterogeneous T1w MRI scans prior to intensity analysis (`align_canonical.py`).
+* **CUDA-Optimized Processing (`v5`):** Offloads compute-intensive voxel operations, baseline healthy-tissue estimation, and iterative morphological refinement to NVIDIA GPUs (`detect_tumor_cuda_v5.cu`).
+* **Quantitative Volumetric Auditing:** Evaluates predicted tumor masks against ground-truth annotations using volumetric comparison ($\text{mL}$), accuracy metrics (`Acc`), and relative volume error (`Err`) (`verify_py.py`).
+* **Automated Cohort Visualization:** Generates publication-ready multi-panel axial slice overlays comparing predicted contours, ground-truth boundaries, and bounding regions across the entire evaluation cohort (`visualize_results.py`).
 
-Medical and diagnostic image processing requires executing multi-stage mathematical transformations across high-resolution 2D/3D spatial grids. Executing these operations sequentially introduces severe latency bottlenecks. This repository implements an end-to-end heterogeneous computing pipeline partitioned into three distinct stages:
+## Cohort Evaluation Results (`v5`)
 
-1. **Host Preprocessing & Serialization (Python):** Normalizes raw medical scan imagery, strips metadata overhead, and serializes pixel intensities into contiguous, flat binary/tensor buffers optimized for rapid host-to-device (`H2D`) PCIe memory transfers.
-2. **Device Compute Engine (CUDA C/C++):** Executes custom parallel kernels across thousands of GPU threads to perform intensity thresholding, noise suppression, edge/gradient computation, morphological refinement, and tumor region isolation.
-3. **Host Validation & Visualization (Python):** Deserializes device-to-host (`D2H`) output buffers, verifies pixel-wise accuracy against single-threaded/vectorized Python reference models, and renders diagnostic overlays.
+The figures below illustrate segmentation performance across subjects `RS001` through `RS048` using the `v5` CUDA pipeline. Each axial slice displays:
+
+* **Cyan Dashed Bounding Box:** Localized region of interest (ROI) search window.
+* **Filled Amber / Green Contours:** Predicted tumor segmentation versus ground-truth boundary.
+* **Header Telemetry:** Subject ID, Observed Volume (`Obs`), Actual Ground-Truth Volume (`Act`), Segmentation Accuracy (`Acc`), and Relative Volume Error (`Err`).
+
+> **Note:** Ensure `cohort_montage_v5_page1.jpg` and `cohort_montage_v5_page2.jpg` are saved inside an `assets/` folder at the repository root (or update the image paths below accordingly).
+
+### Cohort Overview — Page 1/2 (`RS001` – `RS022`)
+![T1w Brain Tumor Segmentation Cohort Overview (v5, Page 1/2)](assets/cohort_montage_v5_page1.jpg)
+
+### Cohort Overview — Page 2/2 (`RS023` – `RS048`)
+![T1w Brain Tumor Segmentation Cohort Overview (v5, Page 2/2)](assets/cohort_montage_v5_page2.jpg)
+
+## System Architecture
+
+The end-to-end workflow is decoupled into five modular stages:
 
 ```text
-┌─────────────────────────┐      Binary Buffers      ┌──────────────────────────────┐
-│   Python Preprocessing  │ ───────────────────────► │     CUDA Host & Device       │
-│  (preprocess_export.py) │                          │  (detect_tumor_cuda_v5.cu)   │
-└─────────────────────────┘                          └──────────────┬───────────────┘
-                                                                    │ Raw Masks & Timings
-                                                                    ▼
-┌─────────────────────────┐      Verified Masks      ┌──────────────────────────────┐
-│   Visual Diagnostics    │ ◄─────────────────────── │    Numerical Verification    │
-│ (visualize_results.py)  │                          │        (verify_py.py)        │
-└─────────────────────────┘                          └──────────────────────────────┘
+  [Raw T1w MRI Volumes]
+           │
+           ▼
+  1. Spatial Alignment       ──► code/src/align_canonical.py
+           │
+           ▼
+  2. Volume Preprocessing    ──► code/src/preprocess_export.py
+           │
+           ▼
+  3. CUDA Segmentation (v5)  ──► code/src/detect_tumor_cuda_v5.cu
+           │                     (supported by calculate_baseline.cu & kernel*.cu)
+           ▼
+  4. Metric Verification     ──► code/src/verify_py.py
+           │
+           ▼
+  5. Cohort Visualization    ──► code/src/visualize_results.py
 ```
 
----
+| Stage | Module(s) | Technical Responsibility |
+| :--- | :--- | :--- |
+| **1. Alignment** | `align_canonical.py` | Reorients 3D NIfTI volumes to canonical anatomical axes (RAS) and normalizes spatial metadata. |
+| **2. Preprocessing** | `preprocess_export.py` | Applies skull/background masking, intensity normalization, and exports contiguous binary buffers for GPU transfer. |
+| **3. GPU Segmentation** | `detect_tumor_cuda_v5.cu`<br>`calculate_baseline.cu`<br>`kernel*.cu` | Computes contralateral/healthy baseline intensity statistics and executes multi-pass CUDA segmentation kernels. |
+| **4. Verification** | `verify_py.py` | Computes predicted vs. ground-truth volumes ($\text{mL}$), overlap accuracy (`Acc`), and volumetric error (`Err`). |
+| **5. Visualization** | `visualize_results.py` | Extracts representative axial slices and compiles multi-page cohort overview montages. |
 
-## 📁 Repository Structure
+## Repository Layout
 
 ```text
-DIP_2026_P20_G9/
-├── code/
-│   ├── src/
-│   │   ├── calculate_baseline.cu      # Sequential CPU baseline & reference execution timing
-│   │   ├── detect_tumor.cu            # Initial end-to-end CUDA tumor detection prototype
-│   │   ├── detect_tumor_cuda_v5.cu    # Production-grade, multi-stage optimized CUDA v5 pipeline
-│   │   ├── kernel.cu                  # Foundational 2D grid/block image processing kernel (v1)
-│   │   ├── kernel2.cu                 # Shared-memory & tiled neighborhood convolution kernel (v2)
-│   │   ├── kernel3.cu                 # Fused/specialized morphological & thresholding kernel (v3)
-│   │   ├── main.ipynb                 # Interactive notebook for prototyping & visual inspection
-│   │   ├── preprocess_export.py       # Image normalization & raw binary export pipeline
-│   │   ├── verify_py.py               # Automated pixel-level accuracy & tolerance checker
-│   │   └── visualize_results.py       # Mask overlay, bounding-box, and comparative plotting tool
-│   └── placeholder.txt
-├── MidSem_Evaluation/                 # Architectural design documentation & intermediate benchmarks
-├── EndSem_Evaluation/                 # Comprehensive technical summary & final speedup analysis
-└── Weekly_Progress_Report/            # Iterative engineering logs & kernel profiling (Week 1 – Week 9)
+.
+├── assets/
+│   ├── cohort_montage_v5_page1.jpg     # Cohort evaluation montage (RS001–RS022)
+│   └── cohort_montage_v5_page2.jpg     # Cohort evaluation montage (RS023–RS048)
+└── code/
+    └── src/
+        ├── align_canonical.py          # Canonical orientation & spatial alignment
+        ├── preprocess_export.py        # Volume preprocessing & CUDA-ready binary export
+        ├── calculate_baseline.cu       # Baseline intensity/region statistics in CUDA
+        ├── kernel.cu                   # Initial CUDA processing kernel
+        ├── kernel2.cu                  # Second-stage CUDA processing kernel
+        ├── kernel3.cu                  # Third-stage CUDA processing kernel
+        ├── detect_tumor.cu             # Earlier CUDA tumor segmentation pipeline
+        ├── detect_tumor_cuda_v5.cu     # Primary CUDA tumor segmentation pipeline (v5)
+        ├── verify_py.py                # Python validation against ground-truth masks
+        ├── visualize_results.py        # Slice overlay & cohort montage generation
+        ├── main.ipynb                  # Interactive experimentation & debugging notebook
+        └── README.md                   # Source-level implementation notes
 ```
 
----
+## Installation & Execution
 
-## ⚙️ Core Components & Technical Details
+### Prerequisites
 
-### 1. CUDA Compute Kernels (`code/src/*.cu`)
-* **`calculate_baseline.cu`:** Establishes the deterministic single-threaded execution baseline. It processes the serialized image buffers on the host CPU and records wall-clock execution times (`std::chrono` / CUDA events) to serve as the denominator for all GPU speedup metrics.
-* **`kernel.cu`, `kernel2.cu`, & `kernel3.cu`:** Modular kernel files isolating specific digital image processing primitives—such as 2D spatial filtering, histogram/intensity thresholding, and morphological erosion/dilation—allowing targeted profiling of memory bandwidth and warp occupancy.
-* **`detect_tumor.cu`:** Integrates the foundational kernels into a complete host-device pipeline, handling `cudaMalloc`, `cudaMemcpy`, grid/block dimensioning, and device synchronization.
-* **`detect_tumor_cuda_v5.cu`:** The flagship, heavily refactored CUDA implementation (`74 KB`). It consolidates multi-pass processing stages, minimizes host-device synchronization stalls, and incorporates advanced GPU memory and execution optimizations for maximum throughput.
+* **Hardware:** NVIDIA GPU (Compute Capability $\ge 6.0$)
+* **CUDA Toolkit:** `nvcc` (CUDA 11.0 or newer recommended)
+* **Python:** `3.8+` with `numpy`, `nibabel`, `scipy`, `matplotlib`, and `opencv-python`
 
-### 2. Python Data & Validation Pipeline (`code/src/*.py`)
-* **`preprocess_export.py`:** Reads raw input imagery, applies contrast/intensity normalization and resizing, and exports deterministic flat binary files alongside dimension metadata headers so the C++/CUDA binaries require zero external image-decoding dependencies (such as OpenCV C++).
-* **`verify_py.py`:** Computes an independent ground-truth segmentation mask in Python and compares it element-by-element against the output generated by the CUDA binaries, reporting exact match percentages, Mean Squared Error (MSE), or Dice similarity metrics.
-* **`visualize_results.py`:** Generates side-by-side visual comparisons of original scans, ground-truth references, and CUDA-predicted tumor regions with contour highlights and anomaly overlays.
-* **`main.ipynb`:** Provides an interactive environment for step-by-step algorithm experimentation, parameter sensitivity testing, and inline plotting.
+### Quick Start
 
----
+1. **Install Python dependencies:**
+   ```bash
+   pip install numpy nibabel scipy matplotlib opencv-python
+   ```
 
-## 🚀 CUDA Optimization Evolution
+2. **Align and preprocess input T1w MRI volumes:**
+   ```bash
+   python code/src/align_canonical.py
+   python code/src/preprocess_export.py
+   ```
 
-The codebase documents an iterative hardware-aware optimization progression across kernel versions:
+3. **Compile and run the `v5` CUDA segmentation binary:**
+   ```bash
+   nvcc -O3 code/src/detect_tumor_cuda_v5.cu -o detect_tumor_v5
+   ./detect_tumor_v5
+   ```
 
-* **Global Memory Coalescing:** Structuring 2D image indexing (`row * width + col`) so adjacent threads within a 32-thread warp access contiguous 128-byte cache lines, maximizing global memory bus utilization.
-* **Shared Memory Tiling & Halo Cells (`kernel2.cu` & `v5`):** Caching 2D image tiles along with boundary apron (halo) pixels inside low-latency on-chip `__shared__` memory to eliminate redundant global memory reads during neighborhood stencil/convolution operations.
-* **Kernel Fusion & Reduced Launch Overhead (`detect_tumor_cuda_v5.cu`):** Merging sequential element-wise transformations into unified kernels to reduce global memory round-trips and minimize CUDA API kernel launch latency.
-* **Thread Coarsening & Occupancy Tuning:** Balancing registers-per-thread and shared memory allocation per block to maximize active warps per Streaming Multiprocessor (SM) while avoiding warp divergence in conditional thresholding branches.
+4. **Run quantitative verification and render cohort montages:**
+   ```bash
+   python code/src/verify_py.py
+   python code/src/visualize_results.py
+   ```
 
----
+## Evaluation Metrics & Limitations
 
-## 🛠️ Prerequisites & Environment Setup
+### Telemetry Definitions
 
-Before compiling and executing the pipeline, ensure your system meets the following requirements:
+* **Observed Volume ($\text{Obs}$):** Total segmented tumor volume calculated from voxel count and voxel spacing ($\text{mL}$).
+* **Actual Volume ($\text{Act}$):** Ground-truth annotated tumor volume ($\text{mL}$). Cases lacking ground truth are marked `N/A` (e.g., `RS048`).
+* **Relative Volume Error ($\text{Err}$):** Percentage deviation between predicted and ground-truth volumes:
+  $$\text{Err} = \frac{|\text{Obs} - \text{Act}|}{\text{Act}} \times 100\%$$
+* **Segmentation Accuracy ($\text{Acc}$):** Voxel-wise overlap score against ground truth across the candidate region.
 
-* **GPU Hardware:** NVIDIA GPU (Compute Capability 6.0+ recommended)
-* **CUDA Toolkit:** NVIDIA CUDA Compiler (`nvcc` 11.0 or later) and compatible NVIDIA display driver
-* **C++ Standard:** C++14 or C++17 host compiler (`g++` on Linux or MSVC on Windows)
-* **Python Environment:** Python 3.8+ with the following scientific computing packages:
-  ```bash
-  pip install numpy opencv-python matplotlib scipy jupyter
-  ```
+### Known Edge Cases
 
----
-
-## 💻 Build & Execution Workflow
-
-### Step 1: Preprocess & Serialize Input Imagery
-Navigate to the source directory and run the preprocessing script to generate the binary buffers required by the CUDA executables:
-```bash
-cd code/src
-python preprocess_export.py
-```
-
-### Step 2: Compile the Baseline & CUDA Pipelines
-Compile the CPU baseline and GPU kernels using `nvcc` with `-O3` host optimizations. Replace `-arch=sm_75` with the compute capability flag matching your target GPU (e.g., `sm_61`, `sm_75`, `sm_86`, `sm_89`):
-
-```bash
-# 1. Compile the sequential CPU baseline
-nvcc -O3 calculate_baseline.cu -o calculate_baseline
-
-# 2. Compile the initial CUDA prototype
-nvcc -O3 -arch=sm_75 detect_tumor.cu -o detect_tumor
-
-# 3. Compile the optimized v5 CUDA tumor detection pipeline
-nvcc -O3 -arch=sm_75 detect_tumor_cuda_v5.cu -o detect_tumor_v5
-```
-
-### Step 3: Run Execution & Timing Benchmarks
-Execute the baseline and the `v5` GPU pipeline to generate output segmentation masks and log kernel vs. end-to-end execution times:
-```bash
-./calculate_baseline
-./detect_tumor_v5
-```
-
-### Step 4: Validate & Visualize Outputs
-Verify numerical accuracy against the Python reference model and render the final visual diagnostics:
-```bash
-python verify_py.py
-python visualize_results.py
-```
-
-### Step 5: Interactive Analysis (Optional)
-Launch the Jupyter Notebook to inspect intermediate filtering stages and adjust detection thresholds interactively:
-```bash
-jupyter notebook main.ipynb
-```
-
----
-
-## 📊 Verification & Benchmarking
-
-Performance and accuracy are evaluated across two primary dimensions:
-
-1. **Execution Latency & Speedup ($\text{Speedup} = \frac{T_{\text{CPU}}}{T_{\text{GPU}}}$):**
-   * **Kernel-Only Execution Time:** Measured using hardware-level `cudaEventRecord()` timers around kernel launches to evaluate pure compute and memory-bandwidth efficiency.
-   * **End-to-End Pipeline Time:** Includes host memory allocation, `H2D` data transfer, kernel execution, and `D2H` result retrieval.
-2. **Segmentation Fidelity:**
-   * Cross-checked via `verify_py.py` to ensure floating-point and integer morphological operations in `detect_tumor_cuda_v5.cu` align with reference outputs without boundary artifacts or race conditions.
-
----
-
-## 📚 Documentation & Development Logs
-
-* **Iterative Engineering Logs (`Weekly_Progress_Report/Week1` – `Week9`):** Detailed technical notes documenting kernel refactoring, memory bottleneck profiling, bug fixes, and incremental performance gains.
-* **Technical Presentations & Reports (`MidSem_Evaluation/` & `EndSem_Evaluation/`):** Visual breakdowns of the algorithmic pipeline, memory hierarchy diagrams, and comparative speedup charts across kernel versions.
+* **Hemispheric ROI Localization:** In rare cases where bilateral symmetry assumptions are disrupted by severe midline shift or artifacting (e.g., `RS001`, `RS027`, `RS043`), the candidate ROI bounding box may localize to the contralateral hemisphere.
+* **Small / Low-Contrast Lesions:** Sub-$2\text{ mL}$ lesions with subtle T1w hypointensity (e.g., `RS005`) can exhibit elevated relative volume error due to boundary thresholding sensitivity.
