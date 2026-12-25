@@ -34,10 +34,10 @@ The figures below illustrate segmentation performance across subjects `RS001` th
 > **Note:** Ensure `cohort_montage_v5_page1.jpg` and `cohort_montage_v5_page2.jpg` are saved inside an `assets/` folder at the repository root (or update the image paths below accordingly).
 
 ### Cohort Overview — Page 1/2 (`RS001` – `RS022`)
-![T1w Brain Tumor Segmentation Cohort Overview (v5, Page 1/2)](assets/cohort_montage_v5_page1.jpg)
+![T1w Brain Tumor Segmentation Cohort Overview (v5, Page 1/2)](assets/cohort_montage_v5_page1.png)
 
 ### Cohort Overview — Page 2/2 (`RS023` – `RS048`)
-![T1w Brain Tumor Segmentation Cohort Overview (v5, Page 2/2)](assets/cohort_montage_v5_page2.jpg)
+![T1w Brain Tumor Segmentation Cohort Overview (v5, Page 2/2)](assets/cohort_montage_v5_page2.png)
 
 ## System Architecture
 
