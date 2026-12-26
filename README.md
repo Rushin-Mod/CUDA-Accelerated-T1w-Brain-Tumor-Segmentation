@@ -125,6 +125,9 @@ The end-to-end workflow is decoupled into five modular stages:
    python code/src/verify_py.py
    python code/src/visualize_results.py
    ```
+## Desktop App
+
+[HemiSight](https://github.com/Rushin-Mod/HemiSight) is a Windows desktop app built on this pipeline. It adds a guided workflow, a 3D viewer and PDF reports. Try the [live demo](https://hemisight.pages.dev/).
 
 ## Evaluation Metrics & Limitations
 
